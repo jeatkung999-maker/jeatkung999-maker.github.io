@@ -555,13 +555,12 @@ close.onclick=()=>{modal.hidden=true};
 
 function chip(w){const s=el('span'),i=el('i');i.style.background=w.recolor_hex;s.style.borderColor=RC[w.rarity][1];const r=el('div',RC[w.rarity][0]);r.style.cssText='font-weight:600;color:'+RC[w.rarity][1];s.append(i,r,w.name);return s}
 
-function openCrate(){const d=data();
+async function openCrate(){const d=data();
   if(G&&!G.over)return $('bmsg').textContent='จบตาก่อนค่อยเปิดกล่อง';
   if(d.brc<C.open_cost)return $('bmsg').textContent='เหรียญไม่พอ';
   /* ตัดสินผลและบันทึกก่อนเล่นแอนิเมชัน ปิดหน้าจอกลางคันก็ไม่เสียของ */
-  const w=roll(),dup=d.guns.includes(w.id);
-  d.brc-=C.open_cost;if(dup)d.brc+=C.duplicate_refund_coins;else d.guns.push(w.id);
-  save();$('bmsg').textContent='';
+  const R=await srvRoll('gun');if(!R)return;const w=CFG.weapons.find(q=>q.id===R.got),dup=R.dup;
+  $('bmsg').textContent='';
   const STOP=26,items=Array.from({length:30},(_,i)=>i===STOP?w:CFG.weapons[Math.random()*CFG.weapons.length|0]);
   reel.replaceChildren(...items.map(chip));result.textContent='กำลังสุ่ม…';close.hidden=true;modal.hidden=false;
   const ms=matchMedia('(prefers-reduced-motion:reduce)').matches?0:3500;
@@ -1021,7 +1020,10 @@ const emo=(e,s,o)=>`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='ht
 const TOP=W.filter(w=>RK[w.rarity]>2).map(w=>{const r=RK[w.rarity],c=w.recolor_hex;return{r,w,n:w.name,css:`${emo(GE[w.id-1]||'✨',26,.75)},radial-gradient(circle,${c}99,transparent 70%),`+(r===5?`conic-gradient(${c},#fff,${c},#0b0b14,${c})`:`linear-gradient(135deg,#0b0b14,${c})`)}});
 const LK={};
 function lockSkin(wrap,cs,n,css){const b=LK[css];wrap.style.background=css;wrap.classList.toggle('lk',!!b);wrap.style.boxShadow=b?`0 0 24px ${b.lock}`:'';if(!b)return;
-  wrap.style.setProperty('--a',b.c[0]);wrap.style.setProperty('--b',b.c[1]);cs.forEach((c,i)=>c.dataset.k=(i%n+(i/n|0))%2)}
+  wrap.style.setProperty('--a',b.c[0]);wrap.style.setProperty('--b',b.c[1]);cs.forEach((c,i)=>c.dataset.k=(i%n+(i/n|0))%2);
+  /* ช่องว่างมีช่องไฟ " " จึงต้องเช็คด้วย trim */
+  const mark=()=>cs.forEach(c=>c.classList.toggle('f',!!c.textContent.trim()));mark();
+  if(!wrap._mo){wrap._mo=new MutationObserver(mark);wrap._mo.observe(wrap,{subtree:true,childList:true,characterData:true})}}
 function make2048(){const L=[{r:0,n:'ดั้งเดิม',css:'var(--card)'}];
   [52,20,12].forEach((count,r)=>{for(let i=0;i<count;i++){const h=(i*67+r*29+13)%360,h2=(h+70+i%5*30)%360,g=`linear-gradient(${i*37%360}deg,hsl(${h},65%,42%),hsl(${h2},65%,24%))`,e=['🍉','🍩','🎈','🐙','🦊','🐼','🍄','🌵','🚀','🪐','🎲','🍓'][i];
     L.push(r===0?{r,n:'ไล่สี '+(i+1),css:g}:r===1?{r,n:'ออโรรา '+(i+1),css:`radial-gradient(ellipse at ${i*23%100}% 0,hsl(${h},95%,65%),transparent 60%),radial-gradient(ellipse at ${100-i*31%100}% 100%,hsl(${h2},95%,60%),transparent 60%),#10132e`}:{r,n:e+' ปาร์ตี้',css:emo(e,24,.7)+','+g})}});
@@ -1044,9 +1046,8 @@ function bgShop(list,k,wallet,cost,unit,apply,after){const box=el('div',null,'co
       s.style.cssText=`padding:4px;min-width:0;font-size:11px;border:${cur===i?4:2}px solid ${TC[b.r]}`;pic.style.cssText='aspect-ratio:1;border-radius:4px';pic.style.background=h?b.css:'#000';
       s.append(pic,el('div','#'+b.n+(cur===i?' ใช้อยู่':h?'':' 🔒')));s.setAttribute('aria-label',h?b.n:b.n+' ยังไม่มี');
       s.onclick=()=>{if(!h)return msg.textContent=`#${b.n} ยังไม่มี · ${TN[b.r]}`;D()[k+'Cur']=i;save();msg.textContent=`ใช้ #${b.n} (${TN[b.r]})`;draw()};return s}))};
-  btn.onclick=()=>{if(val(wallet)<cost)return msg.textContent=unit+'ไม่พอ';
-    const i=gacha(list),b=list[i],dup=owned().includes(i),back=Math.floor(cost/4);
-    D()[wallet]=val(wallet)-cost+(dup?back:0);if(!dup)D()[k+'Own']=[...owned(),i];save();
+  btn.onclick=async()=>{if(val(wallet)<cost)return msg.textContent=unit+'ไม่พอ';
+    const R=await srvRoll(k);if(!R)return;const i=R.got,b=list[i],dup=R.dup,back=Math.floor(cost/4);
     msg.textContent=`${TN[b.r]}: #${b.n}`+(dup?` ซ้ำ คืน ${back}`:' ได้ใหม่ แตะในคลังเพื่อใช้');draw();after()};
   box.append(btn,msg,el('div','เปลี่ยนพื้นหลัง: แตะรูปที่ปลดล็อกแล้ว อันที่มีคำว่า “ใช้อยู่” คืออันที่ใช้','mut'),inv);draw();return box}
 const frame=()=>{const d=el('div');d.style.cssText='padding:14px;border-radius:12px';return d};
@@ -1174,6 +1175,7 @@ const locked=boardOrder().slice(0,4).map(id=>BOARDS[id]);
 window.BGS.forEach(L=>L.forEach(t=>{const b=t.w&&locked.find(b=>b.w.id===t.w.id);if(b){t.css=b.c[0];window.LK[t.css]=b}}));
 const style=document.createElement('style');
 style.textContent=`.lk [data-k="0"]{background:var(--a)!important}.lk [data-k="1"]{background:var(--b)!important}.lk [data-k]{color:#fff!important;text-shadow:0 0 4px #000,0 0 8px #000}
+.lk [data-k].f{font-size:28px!important;background:#0b0b18!important;color:#fff!important;font-weight:800;box-shadow:inset 0 0 0 2px #ffffffcc;text-shadow:none}
 #board[data-t="3"]{box-shadow:0 0 14px #ff9f1c}#board[data-t="4"]{animation:bg4 1.6s infinite alternate}#board[data-t="5"]{animation:bg5 2s linear infinite}
 #bshop .inv{padding:8px}#bshop .inv button[data-t="3"]{box-shadow:0 0 9px #ff9f1c}#bshop .inv button[data-t="4"]{animation:bg4 1.6s infinite alternate}#bshop .inv button[data-t="5"]{animation:bg5 2s linear infinite}
 @keyframes bg4{from{box-shadow:0 0 8px #ff4d6d}to{box-shadow:0 0 28px #ff4d6d}}@keyframes bg5{0%,100%{box-shadow:0 0 26px #ffd700}33%{box-shadow:0 0 26px #ff4dd2}66%{box-shadow:0 0 26px #4dfff3}}`;
@@ -1186,10 +1188,9 @@ function chip(b){const s=el('span'),i=thumb(b),r=el('div',T[b.r][2]+' '+T[b.r][0
 function roll(){let x=Math.random()*TOT,w=W[W.length-1];for(const q of W)if((x-=q.rate_percent)<0){w=q;break}
   const r=ID[w.rarity];if(r>2)return BOARDS.findIndex(b=>b.w===w);
   const p=BOARDS.map((b,i)=>i).filter(i=>i&&BOARDS[i].r===r);return p[Math.random()*p.length|0]}
-function open(){const d=D(),msg=$('cmsg');
+async function open(){const d=D(),msg=$('cmsg');
   if(d.chc<C.open_cost)return msg.textContent='เหรียญไม่พอ';
-  const id=roll(),b=BOARDS[id],dup=d.boards.includes(id);
-  d.chc-=C.open_cost;if(dup)d.chc+=C.duplicate_refund_coins;else d.boards.push(id);save();msg.textContent='';
+  const R=await srvRoll('board');if(!R)return;const id=R.got,b=BOARDS[id],dup=R.dup;msg.textContent='';
   const modal=$('crate'),win=$('win'),reel=$('reel'),result=$('result'),close=modal.lastElementChild;
   reel.replaceChildren(...Array.from({length:30},(_,i)=>chip(i===26?b:BOARDS[roll()])));result.textContent='กำลังสุ่ม…';close.hidden=true;modal.hidden=false;
   reel.style.transition='none';reel.style.transform='';reel.offsetWidth;reel.style.transition='transform 3500ms cubic-bezier(.1,.7,.1,1)';
@@ -1276,4 +1277,40 @@ shops=()=>{const box=$('gshop'),old=box.querySelector('.ginv'),y=old?old.scrollT
 (()=>{const base=shops;shops=()=>{base();for(const id of ['gshop','bshop']){const box=$(id),inv=box.querySelector('.ginv,.inv');if(!inv)continue;
   inv.querySelectorAll('button').forEach(b=>{if(b.style.borderTopWidth==='4px')b.append('ใช้อยู่')});
   if(!box.querySelector('.howto')){const p=document.createElement('div');p.className='mut howto';p.textContent='เปลี่ยนสกิน: แตะรูปที่ปลดล็อกแล้ว อันที่มีคำว่า “ใช้อยู่” คืออันที่ใช้';inv.before(p)}}};if(me)shops()})();
+</script>
+<script>
+(()=>{
+const el=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const btn=(x,f,c)=>{const b=el('button',x,c);b.type='button';b.onclick=f;return b};
+const KIND={gun:['สกินปืน','guns'],board:['กระดานหมากรุก','boards'],bg2048:['พื้นหลัง 2048','bg2048Own'],bgxo:['พื้นหลัง XO','bgxoOwn']};
+const label=(k,i)=>{if(k==='gun'){const a=GUNS.filter((g,j)=>j&&g).sort((a,b)=>a.rate_percent-b.rate_percent||a.id-b.id);return `#${100-a.findIndex(g=>g.id===i)} ${GUNS[i]?.n||''}`}
+  const x=k==='board'?BOARDS[i]:window.BGS[k==='bg2048'?0:1][i];return '#'+(x?x.n:'?')};
+const page=el('div',null,'col');page.style.cssText='position:fixed;inset:0;z-index:50;overflow:auto;background:#15173a;padding:14px;display:none';document.body.append(page);
+let data,tab='shop',note='',busy=false;
+window.srvRoll=async kind=>{const d=await call('roll',{kind});if(!d&&!busy)alert(note);return d};
+async function call(act,a={}){
+  if(busy)return;busy=true;
+  try{if(!sb||!(await sb.auth.getUser()).data.user)throw Error('ต้องเข้าสู่ระบบออนไลน์ก่อน');
+    clearTimeout(ct);const up=await sb.auth.updateUser({data:{save:D()}});if(up.error)throw up.error;
+    const r=await sb.rpc('market',{act,...a});if(r.error)throw r.error;
+    data=r.data;Object.assign(users[me].data,data.save);store('pb_users',users);hud();note=act==='view'?'':'สำเร็จ';var out=data;
+    if(act!=='view')await sb.auth.refreshSession();
+  }catch(e){note=e.message}finally{busy=false}draw();return out||null}
+const row=(t,b)=>{const r=el('div');r.style.cssText='display:flex;gap:8px;align-items:center;justify-content:space-between;border:1px solid #3a3d80;border-radius:8px;padding:8px';r.append(el('div',t),...b);return r};
+function draw(){
+  page.replaceChildren(btn('← ปิดร้าน',()=>{page.style.display='none';shops()},'alt'),el('h2','ร้านค้ารวม'));
+  if(data){page.append(el('div',`⭐ เหรียญดาว ${data.bal}`));
+    const nav=el('div');nav.append(...[['shop','ซื้อ'],['sell','ขาย'],['ex','แลกดาว'],['top','อันดับ']].map(([k,n])=>btn(n,()=>{tab=k;note='';draw()},tab===k?'':'alt')));page.append(nav)}
+  page.append(el('div',note,'mut'));if(!data)return;
+  if(tab==='shop'){if(!data.list.length)page.append(el('div','ยังไม่มีของวางขาย','mut'));
+    for(const x of data.list)page.append(row(`${KIND[x.kind][0]} ${label(x.kind,x.item)} · ${x.name} · ⭐${x.price}`,[x.mine?btn('ยกเลิก',()=>call('cancel',{lid:x.id}),'alt'):btn('ซื้อ',()=>confirm(`ซื้อราคา ${x.price} ดาว?`)&&call('buy',{lid:x.id}))]))}
+  if(tab==='sell'){page.append(el('div','ราคา 2-9999 ดาว · หักจากผู้ขาย: 2-5=1, 6-10=3, 11-20=4, 21-40=5, 41-70=6, 71-120=7, 121-200=8, 201-500=9, 501+=10','mut'));
+    for(const [title,lim] of [['ของปกติ (ขายได้)',false],['LIMITED (ขายไม่ได้)',true]]){page.append(el('h3',title));
+      for(const [k,[n,own]] of Object.entries(KIND)){const v=data.vault[k]||[],ids=lim?[...new Set([...(data.lim[k]||[]),...(D()[own]||[]).filter(i=>i>0&&!v.includes(i))])]:v;
+        for(const i of ids)page.append(row(`${n} ${label(k,i)}`,lim?[el('b','LIMITED')]:[btn('ตั้งขาย',()=>{const p=Number(prompt('ขายกี่เหรียญดาว? (2-9999)'));if(Number.isInteger(p)&&p>=2&&p<=9999)call('sell',{kind:k,item:i,price:p})})]))}}}
+  if(tab==='ex'){page.append(el('div',`1,000 เหรียญ = ⭐1 · วันนี้แลกได้อีก ${data.left} · แลกคืนไม่ได้`));
+    page.append(btn(`ใช้เงินปืน (มี ${D().brc||0})`,()=>call('exchange',{kind:'brc'})),btn(`ใช้เงินหมากรุก (มี ${D().chc||0})`,()=>call('exchange',{kind:'chc'})))}
+  if(tab==='top')for(const [t,a] of [['คนมีดาวมากสุด',data.rich],['ดาวที่หาได้สัปดาห์นี้ (รีเซ็ตทุกวันจันทร์)',data.week]]){page.append(el('h3',t));a.forEach((x,i)=>page.append(row(`${i+1}. ${x.name}`,[el('b','⭐'+x.n)])))}}
+$('menu').append(btn('🏪 ร้านค้ารวม / อันดับ',()=>{page.style.display='flex';data=null;note='กำลังโหลด…';draw();call('view')}));
+})();
 </script>

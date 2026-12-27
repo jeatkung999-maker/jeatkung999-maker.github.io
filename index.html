@@ -809,13 +809,27 @@ const style=el('style');style.textContent=`
 #admin .danger{color:var(--bad);border-color:var(--bad)}
 #admin .toast{background:#7be3a122;border:1px solid var(--good);color:var(--good);border-radius:8px;padding:8px 12px}`;
 document.head.append(style);
-let opened=null,query='',remote=null;
+let opened=null,query='',remote=null,info=null;
 async function loadRemote(){
   page.replaceChildren(btn('← กลับ',()=>show('menu')),el('div','กำลังโหลดผู้เล่น…','mut'));
   const {data,error}=await sb.rpc('admin_list');
   if(error){page.replaceChildren(btn('← กลับ',()=>show('menu')),el('div','โหลดไม่ได้: '+error.message,'bad'));return}
   remote={};for(const r of data)remote[r.id]=r.id===window.myId?users[me]:{name:r.name,data:Object.assign(fresh(),r.save)};
+  const x=await sb.rpc('admin_info');info=x.error?null:x.data;
   render()}
+async function act(a,done){
+  const {error}=await sb.rpc('admin_action',a);remote=null;await loadRemote();render(error?'ไม่สำเร็จ: '+error.message:done)}
+const ACT={stars:'ปรับดาว',gift_all:'แจกดาว',limits:'รีเซ็ตลิมิต',ban:'แบน',unban:'ปลดแบน',unlist:'ถอนของจากตลาด'};
+const KN={gun:'ปืน',board:'กระดาน',bg2048:'พื้น 2048',bgxo:'พื้น XO'};
+function fold(title,...x){const c=el('details'),b=el('div',null,'body');b.append(...x);c.append(el('summary',title),b);return c}
+function tools(){
+  if(!sb)return [];
+  if(!info)return [el('div','ฟังก์ชันเพิ่มเติมยังใช้ไม่ได้ ให้รัน fix_and_admin.sql ใน Supabase ก่อน','bad')];
+  const all=el('input');all.type='number';all.min=1;all.value=5;all.setAttribute('aria-label','จำนวนดาวที่แจกทุกคน');
+  return [
+    fold('🎁 แจกดาวทุกคน',all,btn('แจก',()=>{const n=Math.trunc(+all.value);if(n>0&&confirm(`แจก ${n} ดาวให้ทุกบัญชี?`))act({act:'gift_all',n},'แจกดาวทุกคนแล้ว')},'')),
+    fold(`🏪 ของในตลาด (${info.list.length})`,...info.list.map(x=>{const r=el('div',null,'box');r.append(el('div',`${x.name} · ${KN[x.kind]||x.kind} id ${x.item} · ⭐${x.price}`),btn('ถอนและคืนเจ้าของ',()=>confirm('ถอนรายการนี้?')&&act({act:'unlist',lid:x.id},'ถอนของแล้ว'),'alt danger'));return r})),
+    fold('📜 ประวัติแอดมิน',...info.log.map(x=>el('div',`${x.at} · ${ACT[x.act]||x.act} · ${x.target||''}${x.n?' · '+x.n:''}`,'mut')))]}
 function render(msg=''){
   if(!isAdmin())return;
   if(sb&&!remote)return loadRemote();
@@ -848,6 +862,7 @@ function render(msg=''){
     board.selectedIndex=[...board.options].findIndex(o=>!o.disabled);
     const pass=el('input');pass.type='text';pass.autocomplete='off';pass.placeholder='รหัสใหม่ (อย่างน้อย 6 ตัว)';pass.setAttribute('aria-label','รหัสผ่านใหม่');
     const warn=el('div',null,'bad');warn.setAttribute('role','alert');
+    const manage=sec('⚙️ จัดการบัญชี',btn('รีเซ็ตเพดานรับเหรียญวันนี้',()=>{delete d.daily;done('รีเซ็ตเพดานแล้ว')}));
     const setPass=async()=>{const p=pass.value;if(p.length<6){warn.textContent='รหัสใหม่ต้องมีอย่างน้อย 6 ตัว';return}
       if(sb){const {error}=key===self?await sb.auth.updateUser({password:p}):await sb.rpc('admin_set_password',{uid:key,new_password:p});
         if(error){warn.textContent='เปลี่ยนไม่สำเร็จ: '+error.message;return}}
@@ -858,16 +873,24 @@ function render(msg=''){
       sec('🔫 ให้ปืน',give,btn('ให้ปืนกระบอกนี้',()=>{const id=+give.value;if(!id||!GUNS[id])return;migrate(d);if(!d.guns.includes(id))d.guns.push(id);done('ให้ '+GUNS[id].n+' แล้ว')},'')),
       sec('♟️ ให้กระดาน',board,btn('ให้กระดานนี้',()=>{const id=+board.value;if(!id||!BOARDS[id])return;if(!d.boards.includes(id))d.boards.push(id);done('ให้กระดาน '+BOARDS[id].n+' แล้ว')},'')),
       sec('🔑 เปลี่ยนรหัสผ่าน',pass,warn,btn('บันทึกรหัสใหม่',setPass,'')),
-      sec('⚙️ จัดการบัญชี',btn('รีเซ็ตเพดานรับเหรียญวันนี้',()=>{delete d.daily;done('รีเซ็ตเพดานแล้ว')})));
+      manage);
+    const pi=sb&&info&&info.players[key];
+    if(pi){
+      const st=el('input');st.type='number';st.min=1;st.value=10;st.setAttribute('aria-label','จำนวนดาว');
+      const star=sign=>()=>{const n=Math.abs(Math.trunc(+st.value));if(n)act({act:'stars',uid:key,n:sign*n},'ปรับดาวแล้ว ('+u.name+')')};
+      who.append(el('small',` · ⭐${pi.bal}${pi.banned?' · ถูกแบน':''}`,'mut'));
+      body.append(sec(`⭐ ปรับดาว (มี ${pi.bal})`,st,two(btn('+ ให้',star(1),''),btn('− หัก',star(-1)))),
+        sec('🔄 ลิมิตดาวและสุ่ม',btn('รีเซ็ตลิมิตวันนี้',()=>act({act:'limits',uid:key},'รีเซ็ตลิมิตแล้ว ('+u.name+')'))));
+      if(key!==self)body.append(sec('🚫 แบน',btn(pi.banned?'ปลดแบน':'แบนบัญชีนี้',()=>confirm((pi.banned?'ปลดแบน ':'แบน ')+u.name+'?')&&act({act:pi.banned?'unban':'ban',uid:key},(pi.banned?'ปลดแบนแล้ว (':'แบนแล้ว (')+u.name+')'),'alt danger')))}
     if(key!==self){let armed=false;const del=btn('ลบบัญชี',async()=>{if(!armed){armed=true;del.textContent='กดอีกครั้งเพื่อลบถาวร';return}
       if(sb){const {error}=await sb.rpc('admin_delete',{uid:key});if(error)return fail(error)}
-      delete source[key];if(!sb)save();render('ลบบัญชีแล้ว ('+u.name+')')},'alt danger');body.lastChild.append(del)}
+      delete source[key];if(!sb)save();render('ลบบัญชีแล้ว ('+u.name+')')},'alt danger');manage.append(del)}
     card.append(sum,body);list.append(card)}
   const none=el('div','ไม่พบผู้เล่น','mut');
   const filter=()=>{query=search.value;let n=0;for(const c of list.children){c.hidden=!c.dataset.name.includes(query.trim().toLowerCase());if(!c.hidden)n++}none.hidden=n>0};
   search.oninput=filter;
   const toast=el('div',msg,'toast');toast.hidden=!msg;toast.setAttribute('role','status');
-  page.replaceChildren(head,stats,el('div',sb?'บัญชีออนไลน์ทั้งหมด':'จัดการได้เฉพาะบัญชีในเครื่องนี้','mut'),toast,search,list,none);filter()}
+  page.replaceChildren(head,stats,el('div',sb?'บัญชีออนไลน์ทั้งหมด':'จัดการได้เฉพาะบัญชีในเครื่องนี้','mut'),toast,...tools(),search,list,none);filter()}
 const baseShow=show;
 show=v=>{baseShow(v);page.hidden=!(v==='admin'&&isAdmin());open.hidden=!isAdmin();if(!page.hidden)render()};
 open.onclick=()=>{remote=null;show('admin')};
@@ -1292,9 +1315,10 @@ const PRICE=[15,16,17,18,19,20,22,24,26,28,30,32,35,40,45,50,60,70,90,140,200,30
 /* XO ค่าสุ่มถูกกว่าประเภทอื่นประมาณ 5 เท่า ราคากลางจึงเป็น 1 ใน 5 */
 const ref=(k,i)=>{const p=PRICE[parseInt(label(k,i).slice(1))-76];return p&&k==='bgxo'?Math.round(p/5):p};
 const tag=(k,i)=>ref(k,i)?` · ราคากลาง ⭐${ref(k,i)}`:'';
-/* บอทตัวอย่าง: แสดงเฉพาะตอนผู้เล่นจริงยังไม่ถึง 5 คน ไม่ได้เก็บในฐานข้อมูล */
-const BOTS=[['มะลิ',42,18],['ต้นกล้า',31,25],['ข้าวปั้น',23,9],['โมจิ',12,12],['ปลายฟ้า',6,4]];
-const withBots=(a,col)=>[...a,...BOTS.slice(0,Math.max(0,5-a.length)).map(b=>({name:`🤖 ${b[0]} (บอทตัวอย่าง)`,n:b[col]}))].sort((x,y)=>y.n-x.n);
+/* บอทจัดอันดับ 10 ตัว: [ชื่อ, ดาวสะสม, ดาวรายสัปดาห์ตอนวันอาทิตย์] ไม่ได้เก็บในฐานข้อมูล */
+const BOTS=[['มะลิ',85,22],['ต้นกล้า',68,19],['ข้าวปั้น',54,17],['โมจิ',43,14],['ปลายฟ้า',34,12],['ใบเตย',26,10],['ภูผา',19,8],['น้ำขิง',13,6],['ส้มโอ',8,4],['ถั่วแดง',4,2]];
+/* คะแนนรายสัปดาห์ของบอทค่อย ๆ เพิ่มจากวันจันทร์ถึงวันอาทิตย์ */
+const withBots=(a,col)=>{const day=(new Date().getDay()+6)%7+1;return [...a,...BOTS.map(b=>({name:`🤖 ${b[0]} (บอท)`,n:col===2?Math.max(1,Math.round(b[2]*day/7)):b[1]}))].sort((x,y)=>y.n-x.n)};
 window.srvRoll=async kind=>{const d=await call('roll',{kind});if(!d&&!busy)alert(note);return d};
 async function call(act,a={}){
   if(busy)return;busy=true;

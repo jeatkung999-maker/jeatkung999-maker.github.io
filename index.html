@@ -411,8 +411,8 @@ let S=start(),sel=-1,done=false,busy=false,gen=0,level=1;
 const WIN=[50,100,200];
 const GLY={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 function newChess(){if(level!==4)leaveRoom();$('onl').hidden=level!==4;gen++;S=start();sel=-1;done=busy=false;document.querySelectorAll('[data-mode]').forEach(b=>b.className=+b.dataset.mode===level?'':'alt');$('cstat').textContent=level===4?'สร้างห้อง หรือใส่รหัสเพื่อเข้าห้อง':level===3?'ตาฝ่ายขาว':'ตาคุณเดิน';drawChess()}
-document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{level=+b.dataset.mode;newChess()});
-$('cnew').onclick=()=>{if(level===4){if(!room||!white)return;newChess();send('state');turn()}else newChess()};
+document.querySelectorAll('[data-mode]').forEach(b=>b.onclick=()=>{if(level===4&&+b.dataset.mode===4&&room)return;level=+b.dataset.mode;newChess()});
+$('cnew').onclick=()=>{if(level===4){if(!room||!white)return;newChess();gid++;ply=0;lastMove=null;sendState();turn()}else newChess()};
 function drawChess(){const col=BOARDS[me?D().board:0].c,ms=sel<0?[]:legal(S).filter(m=>m[0]===sel).map(m=>m[1]);
   $('board').replaceChildren(...S.b.map((p,i)=>{const e=document.createElement('button');e.style.background=col[(i%8+(i>>3))%2];
     if(p!=='.'){e.textContent=GLY[p.toLowerCase()]+'\uFE0E';e.className=isW(p)?'w':'b'}
@@ -423,23 +423,38 @@ function over(){if(level===4)return turn();const two=level===3;
   done=true;if(!inCheck(S,S.w))$('cstat').textContent='เสมอ (อับ)';else if(two)$('cstat').textContent='รุกจน ฝ่าย'+(S.w?'ดำ':'ขาว')+'ชนะ';else if(S.w)$('cstat').textContent='รุกจน คุณแพ้';else{const got=earn('chc',WIN[level]);$('cstat').textContent=`รุกจน คุณชนะ! +${got} เหรียญ`+(D().daily.chc>=1000?' ถึงเพดานวันนี้แล้ว':'')}return true}
 function click(i){if(done||busy)return;if(level===4&&(!ready||S.w!==white))return;const m=sel>=0&&legal(S).find(m=>m[0]===sel&&m[1]===i);
   if(!m){sel=S.b[i]!=='.'&&isW(S.b[i])===S.w?i:-1;return drawChess()}
-  S=apply(S,m);sel=-1;drawChess();if(level===4)send('move',{m});if(over()||level>=3)return;busy=true;const g0=gen;
+  S=apply(S,m);sel=-1;drawChess();if(level===4)moved(m);if(over()||level>=3)return;busy=true;const g0=gen;
   setTimeout(()=>{if(g0!==gen)return;S=apply(S,best(S));busy=false;drawChess();over()},250)}
 
-/* หมากรุกออนไลน์ */
-let room=null,white=true,ready=false,guest=null;const uid=Math.random().toString(36).slice(2);
-function send(event,p={}){if(room)room.send({type:'broadcast',event,payload:{...p,uid,...(event==='state'?{S,done,guest}:{})}})}
-function leaveRoom(){if(room){sb.removeChannel(room);room=null}ready=false;guest=null;$('rinfo').textContent=''}
-function turn(){const end=!legal(S).length;done=end;$('cstat').textContent=end?(inCheck(S,S.w)?(S.w!==white?'รุกจน คุณชนะ!':'รุกจน คุณแพ้'):'เสมอ (อับ)'):(S.w===white?'ตาคุณเดิน':'รอเพื่อนเดิน…')+(inCheck(S,S.w)?' (รุก!)':'');return end}
-function join(code,host){if(!sb)return $('rinfo').textContent='ยังไม่ได้ตั้งค่า Supabase';leaveRoom();newChess();white=host;drawChess();
-  $('rinfo').textContent=(host?'รหัสห้อง '+code+' ส่งให้เพื่อน':'กำลังเข้าห้อง '+code)+' · คุณเป็นฝ่าย'+(host?'ขาว':'ดำ');
-  room=sb.channel('chess-'+code)
-  .on('broadcast',{event:'hi'},({payload:p})=>{if(!host||(guest&&guest!==p.uid))return;guest=p.uid;ready=true;send('state');turn()})
-  .on('broadcast',{event:'state'},({payload:p})=>{if(host||p.guest!==uid)return;S=p.S;ready=true;sel=-1;drawChess();turn()})
-  .on('broadcast',{event:'move'},({payload:p})=>{if(p.uid===uid||(host&&p.uid!==guest)||S.w===white)return;const m=legal(S).find(m=>m[0]===p.m[0]&&m[1]===p.m[1]);if(!m)return;S=apply(S,m);sel=-1;drawChess();turn()})
-  .subscribe(st=>{if(st==='SUBSCRIBED'){if(!host)send('hi');else $('cstat').textContent='รอเพื่อนเข้าห้อง…'}})}
+/* หมากรุกออนไลน์: เจ้าของห้องถือกระดานจริง เพื่อนส่งสัญญาณทุก 2 วินาที ข้อความหายก็ตามทันเอง */
+let room=null,roomCode='',white=true,ready=false,guest=null,gid=0,ply=0,lastMove=null,seen=0,beat=0,leaving=Promise.resolve();
+const uid=(()=>{let v;try{v=sessionStorage.getItem('pb_uid')}catch{}if(!v){v=Math.random().toString(36).slice(2);try{sessionStorage.setItem('pb_uid',v)}catch{}}return v})();
+let foe='',info='';
+function setFoe(n){foe=String(n||'เพื่อน').slice(0,20);$('rinfo').textContent=info+' · เจอกับ: '+foe}
+function send(event,p={}){if(room)room.send({type:'broadcast',event,payload:{...p,uid,name:users[me]?.name}})}
+function sendState(){if(white&&guest)send('state',{S,gid,ply,guest})}
+function moved(m){ply++;if(white)sendState();else{lastMove={m,gid,ply};send('move',lastMove)}}
+function leaveRoom(){clearInterval(beat);if(room){leaving=sb.removeChannel(room);room=null}roomCode='';ready=false;guest=null;lastMove=null;foe='';$('rinfo').textContent=''}
+function turn(){const end=!legal(S).length;done=end;$('cstat').textContent=end?(inCheck(S,S.w)?(S.w!==white?'รุกจน คุณชนะ '+foe+'!':'รุกจน คุณแพ้ '+foe):'เสมอ (อับ)'):(S.w===white?'ตาคุณเดิน':'รอ '+(foe||'เพื่อน')+' เดิน…')+(inCheck(S,S.w)?' (รุก!)':'');return end}
+async function join(code,host){if(!sb)return $('rinfo').textContent='ยังไม่ได้ตั้งค่า Supabase';
+  leaveRoom();newChess();white=host;gid=host?Date.now():0;ply=0;seen=Date.now();roomCode=code;drawChess();
+  info=(host?'รหัสห้อง '+code+' ส่งให้เพื่อน':'ห้อง '+code)+' · คุณเป็นฝ่าย'+(host?'ขาว':'ดำ');$('rinfo').textContent=info;$('cstat').textContent='กำลังเชื่อมต่อ…';
+  await leaving;if(roomCode!==code||room)return;
+  const ch=sb.channel('chess-'+code);room=ch;
+  const on=(event,fn)=>ch.on('broadcast',{event},({payload:p})=>{if(room===ch&&p.uid!==uid)fn(p)});
+  on('hi',p=>{if(!host)return;if(guest&&guest!==p.uid&&Date.now()-seen<15000)return send('full',{to:p.uid});guest=p.uid;seen=Date.now();ready=true;setFoe(p.name);sendState();turn()});
+  on('full',p=>{if(host||p.to!==uid)return;leaveRoom();newChess();$('cstat').textContent='ห้องนี้มีคนเล่นครบแล้ว'});
+  on('state',p=>{if(host||p.guest!==uid)return;seen=Date.now();setFoe(p.name);
+    if(p.gid<gid||(p.gid===gid&&p.ply<ply)){if(lastMove&&p.gid===gid&&p.ply===ply-1)send('move',lastMove);return}
+    const changed=!ready||p.gid!==gid||p.ply!==ply;ready=true;if(changed){S=p.S;gid=p.gid;ply=p.ply;lastMove=null;sel=-1;drawChess()}turn()});
+  on('move',p=>{if(!host||p.uid!==guest||p.gid!==gid||p.ply!==ply+1||S.w===white)return;const m=legal(S).find(m=>m[0]===p.m[0]&&m[1]===p.m[1]);if(!m)return;S=apply(S,m);ply++;seen=Date.now();sel=-1;drawChess();sendState();turn()});
+  ch.subscribe(st=>{if(room!==ch)return;
+    if(st==='SUBSCRIBED'){seen=Date.now();if(!host)send('hi');else if(!guest)$('cstat').textContent='รอเพื่อนเข้าห้อง…'}
+    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT')$('cstat').textContent='เชื่อมต่อไม่ได้ กำลังลองใหม่…'});
+  beat=setInterval(()=>{if(!host)send('hi');if(Date.now()-seen<8000||done)return;
+    if(host){if(guest)$('cstat').textContent='เพื่อนหลุด รอกลับเข้ามา…'}else $('cstat').textContent=ready?'เจ้าของห้องหลุด กำลังรอ…':'ยังไม่พบเจ้าของห้อง ตรวจรหัส และให้เพื่อนเปิดหน้าห้องค้างไว้'},2000)}
 $('mk').onclick=()=>join(String(100000+Math.floor(Math.random()*900000)),true);
-$('jn').onclick=()=>{const c=$('code').value.trim();if(/^\d{6}$/.test(c))join(c,false)};
+$('jn').onclick=()=>{const c=$('code').value.trim();if(!/^\d{6}$/.test(c))return $('rinfo').textContent='ใส่รหัสห้องเป็นตัวเลข 6 หลัก';if(c!==roomCode)join(c,false)};
 
 /* บัญชีออนไลน์ */
 if(sb){
@@ -989,6 +1004,90 @@ mole:['ทุบตัวตุ่น',(info,box)=>{const g=grid(3,300),cs=[...A
   cs.forEach((c,i)=>c.onpointerdown=()=>{if(i!==at||!t)return;n++;at=-1;c.textContent=' ';show_()});
   timer=setInterval(()=>{if(at>=0)cs[at].textContent=' ';t--;if(!t){stop();at=-1;info.textContent=`หมดเวลา ได้ ${n} คะแนน`;return}at=rnd(9);cs[at].textContent='🐹';show_()},750);show_()}]
 };
+/* ===== แต้ม เหรียญ พื้นหลัง ===== */
+const W=JSON.parse($('crate-config').textContent).weapons,RK={common:0,rare:1,epic:2,legendary:3,mythic:4,mythic_ultra:5},
+TN=['Common','Rare','Epic','Legendary','Mythic','Mythic Ultra'],TC=['#b8bccc','#4da3ff','#b57bff','#ff9f1c','#ff4d6d','#ffd700'],TI=['●','◆','★','♛','🔥','👑'],
+GE=['🐉','🐲','🐍','🐅','🦅','🌌','⚡','🐍','🐺','☀️','🌘','⚙️','🐋'],TO2=[['brc','ปืน'],['chc','หมากรุก']];
+const val=k=>me?D()[k]||0:0,gain=(k,v)=>{D()[k]=val(k)+v;save()};
+function exch(label,k,min,step,out,to){const box=el('div',null,'card col'),have=el('b'),inp=el('input'),row=el('div',null,'row'),msg=el('div',null,'mut');
+  inp.type='number';inp.min=min;inp.step=step;inp.setAttribute('aria-label','จำนวนที่จะแลก');
+  box.update=()=>{const v=val(k);have.textContent=`${label}: ${v}`;inp.value=v<min?min:min+Math.floor((v-min)/step)*step};
+  for(const [w,name] of to){const b=el('button','แลกเป็นเหรียญ'+name,'alt');b.type='button';b.onclick=()=>{const n=+inp.value;
+    if(!Number.isInteger(n)||n<min||(n-min)%step)return msg.textContent=`ขั้นต่ำ ${min} เพิ่มทีละ ${step}`;
+    if(val(k)<n)return msg.textContent='ยอดไม่พอ';
+    D()[k]-=n;D()[w]+=out(n);save();box.update();msg.textContent=`แลก ${n} ได้ ${out(n)} เหรียญ${name}`};row.append(b)}
+  box.append(have,el('div',`${min} = ${out(min)} เหรียญ · ทุก ${step} ที่เพิ่ม ได้อีก ${out(min+step)-out(min)} · ไม่นับเพดานรายวัน`,'mut'),inp,row,msg);box.update();return box}
+const emo=(e,s,o)=>`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='48' height='48'><text x='24' y='34' fill='#fff' font-size='${s}' text-anchor='middle' opacity='${o}'>${e}</text></svg>`)}")`;
+const TOP=W.filter(w=>RK[w.rarity]>2).map(w=>{const r=RK[w.rarity],c=w.recolor_hex;return{r,w,n:w.name,css:`${emo(GE[w.id-1]||'✨',26,.75)},radial-gradient(circle,${c}99,transparent 70%),`+(r===5?'conic-gradient(#ff4d6d,#ffd700,#4dff88,#4dd2ff,#b57bff,#ff4d6d)':`linear-gradient(135deg,#0b0b14,${c})`)}});
+function make2048(){const L=[{r:0,n:'ดั้งเดิม',css:'var(--card)'}];
+  [52,20,12].forEach((count,r)=>{for(let i=0;i<count;i++){const h=(i*67+r*29+13)%360,h2=(h+70+i%5*30)%360,g=`linear-gradient(${i*37%360}deg,hsl(${h},65%,42%),hsl(${h2},65%,24%))`,e=['🍉','🍩','🎈','🐙','🦊','🐼','🍄','🌵','🚀','🪐','🎲','🍓'][i];
+    L.push(r===0?{r,n:'ไล่สี '+(i+1),css:g}:r===1?{r,n:'ออโรรา '+(i+1),css:`radial-gradient(ellipse at ${i*23%100}% 0,hsl(${h},95%,65%),transparent 60%),radial-gradient(ellipse at ${100-i*31%100}% 100%,hsl(${h2},95%,60%),transparent 60%),#10132e`}:{r,n:e+' ปาร์ตี้',css:emo(e,24,.7)+','+g})}});
+  return L.concat(TOP)}
+function makeXO(){const L=[{r:0,n:'ดั้งเดิม',css:'var(--card)'}];
+  [52,20,12].forEach((count,r)=>{const guns=W.filter(w=>RK[w.rarity]===r),half=count/2;
+    for(let i=0;i<count;i++){
+      if(i<half){const g=guns[i%guns.length],c=g.recolor_hex,s=`repeating-linear-gradient(${g.id*37%180}deg,${c} 0 10px,#15161c 10px 16px)`;
+        L.push({r,n:'ธีมปืน '+g.name,css:r===0?s:r===1?`repeating-radial-gradient(circle,transparent 0 14px,#fff6 14px 16px),${s}`:`${emo(['🎯','💥','🔫','🛡️','⚔️','💣'][i],24,.8)},radial-gradient(circle,${c},#15161c)`})}
+      else{const k=i-half,h=(k*47+r*19)%360,s=`repeating-conic-gradient(hsl(${h},45%,58%) 0 25%,hsl(${h},45%,28%) 0 50%) 0 0/48px 48px`;
+        L.push({r,n:'ธีมหมากรุก '+(k+1),css:r===0?s:r===1?`repeating-linear-gradient(45deg,#fff5 0 2px,transparent 2px 10px),${s}`:`${emo(['♞','♛','♜','♝','♚','♟'][k],30,.9)},${s}`})}}});
+  return L.concat(TOP)}
+function gacha(list){let x=Math.random()*W.reduce((s,w)=>s+w.rate_percent,0),w=W[W.length-1];for(const q of W)if((x-=q.rate_percent)<0){w=q;break}
+  const r=RK[w.rarity];if(r>2)return list.findIndex(b=>b.w===w);const p=list.map((b,i)=>i).filter(i=>i&&list[i].r===r);return p[rnd(p.length)]}
+function bgShop(list,k,wallet,cost,unit,apply,after){const box=el('div',null,'col'),btn=el('button',`สุ่มพื้นหลัง (${cost} ${unit})`),msg=el('div',null,'mut'),inv=el('div');
+  btn.type='button';inv.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:6px;max-height:320px;overflow:auto';
+  const owned=()=>D()[k+'Own']||[0],has=i=>me==='ayanokouji'||owned().includes(i);
+  const draw=()=>{const cur=D()[k+'Cur']||0;apply(list[cur].css);
+    inv.replaceChildren(...list.map((b,i)=>i).sort((a,b)=>has(b)-has(a)||list[b].r-list[a].r||a-b).map(i=>{const b=list[i],h=has(i),s=el('button',null,'alt'),pic=el('div');s.type='button';
+      s.style.cssText=`padding:4px;min-width:0;font-size:11px;border:${cur===i?4:2}px solid ${TC[b.r]}`;pic.style.cssText='aspect-ratio:1;border-radius:4px';pic.style.background=h?b.css:'#000';
+      s.append(pic,el('div',cur===i?'ใช้อยู่':h?TI[b.r]:'🔒'));s.setAttribute('aria-label',h?b.n:'ยังไม่มี');
+      s.onclick=()=>{if(!h)return msg.textContent='ยังไม่มี · '+TN[b.r];D()[k+'Cur']=i;save();msg.textContent=`ใช้ ${b.n} (${TN[b.r]})`;draw()};return s}))};
+  btn.onclick=()=>{if(val(wallet)<cost)return msg.textContent=unit+'ไม่พอ';
+    const i=gacha(list),b=list[i],dup=owned().includes(i),back=Math.floor(cost/4);
+    D()[wallet]=val(wallet)-cost+(dup?back:0);if(!dup)D()[k+'Own']=[...owned(),i];save();
+    msg.textContent=`${TI[b.r]} ${TN[b.r]}: ${b.n}`+(dup?` ซ้ำ คืน ${back}`:' ได้ใหม่ แตะในคลังเพื่อใช้');draw();after()};
+  box.append(btn,msg,el('div','เปลี่ยนพื้นหลัง: แตะรูปที่ปลดล็อกแล้ว อันที่มีคำว่า “ใช้อยู่” คืออันที่ใช้','mut'),inv);draw();return box}
+const frame=()=>{const d=el('div');d.style.cssText='padding:14px;border-radius:12px';return d};
+
+games.snake=['งู',(info,box)=>{const N=15,c=el('canvas');c.width=c.height=300;c.style.cssText='width:100%;max-width:340px;margin:auto;background:#111;touch-action:none';
+  let s=[[7,7]],d=[1,0],next=d,f=[11,7],n=0,got=0;const x=c.getContext('2d'),ex=exch('แต้มสะสม','pts',100,20,v=>60+(v-100)/2,TO2);
+  const stage=()=>Math.floor(n/5)+1,mult=()=>Math.min(16,2**(stage()-1)),ms=()=>Math.max(85,Math.round(170*.84**(stage()-1)));
+  const turn=v=>{if(v[0]!==-d[0]||v[1]!==-d[1])next=v};
+  const draw=()=>{x.clearRect(0,0,300,300);x.fillStyle='#ff5c5c';x.fillRect(f[0]*20+2,f[1]*20+2,16,16);x.fillStyle='#7be3a1';s.forEach(p=>x.fillRect(p[0]*20+1,p[1]*20+1,18,18));
+    info.textContent=`ด่าน ${stage()} · ชิ้นละ ${mult()} แต้ม · รอบนี้ ${got} แต้ม · กิน ${n} (สูงสุด ${best('snake',n)})`};
+  const step=()=>{d=next;const h=[s[0][0]+d[0],s[0][1]+d[1]],eat=h[0]===f[0]&&h[1]===f[1];
+    if(h.some(v=>v<0||v>=N)||(eat?s:s.slice(0,-1)).some(p=>p[0]===h[0]&&p[1]===h[1])){stop();info.textContent=`จบเกม กิน ${n} ชิ้น ได้ ${got} แต้ม`;return}
+    s.unshift(h);if(eat){const m=mult(),old=stage();got+=m;n++;gain('pts',m);ex.update();do f=[rnd(N),rnd(N)];while(s.some(p=>p[0]===f[0]&&p[1]===f[1]));
+      if(stage()!==old){clearInterval(timer);timer=setInterval(step,ms())}}else s.pop();draw()};
+  box.append(c,pad(turn),ex);swipe(c,turn);keys(turn);draw();timer=setInterval(step,ms())}];
+
+const BG2=make2048();
+games.g2048=['2048',(info,box)=>{const g=grid(4),cs=[...Array(16)].map(cell),wrap=frame();g.append(...cs);wrap.append(g);let a=Array(16).fill(0),n=0,paid=0;
+  const ex=exch('เหรียญ 2048','c2048',20,2,v=>v/2,[['brc','ปืน']]),shop=bgShop(BG2,'bg2048','c2048',40,'เหรียญ 2048',css=>wrap.style.background=css,ex.update);
+  const add=()=>{const z=a.map((v,i)=>v?-1:i).filter(i=>i>=0);if(z.length)a[z[rnd(z.length)]]=Math.random()<.9?2:4};
+  const lines=([x,y])=>[0,1,2,3].map(k=>[0,1,2,3].map(j=>{const t=x+y>0?3-j:j;return x?k*4+t:t*4+k}));
+  const slide=(b,dir)=>{const r=b.slice();let got=0;for(const l of lines(dir)){const v=l.map(i=>b[i]).filter(Boolean),o=[];for(let i=0;i<v.length;i++){if(v[i]===v[i+1]){o.push(v[i]*2);got+=v[i]*2;i++}else o.push(v[i])}l.forEach((i,j)=>r[i]=o[j]||0)}return{r,got,moved:r.some((v,i)=>v!==b[i])}};
+  const draw=()=>{cs.forEach((c,i)=>{c.textContent=a[i]||' ';c.style.background=a[i]?`hsl(${50-Math.log2(a[i])*9},80%,45%)`:'#0009'});const over=![[1,0],[-1,0],[0,1],[0,-1]].some(d=>slide(a,d).moved);
+    info.textContent=(over?'จบเกม · ':'')+`คะแนน ${n} · สูงสุด ${best('g2048',n)} · ทุก 100 คะแนน = 1 เหรียญ`};
+  const move=d=>{const m=slide(a,d);if(!m.moved)return;a=m.r;n+=m.got;const c=Math.floor(n/100);if(c>paid){gain('c2048',c-paid);paid=c;ex.update()}add();draw()};
+  add();add();box.append(wrap,pad(move),ex,shop);swipe(g,move);keys(move);draw()}];
+
+const BGX=makeXO();
+games.xo=['XO',(info,box)=>{const g=grid(3,300),cs=[...Array(9)].map(cell),wrap=frame();g.append(...cs);wrap.append(g);const a=Array(9).fill(''),memo={};let over=false;
+  const ex=exch('แต้ม XO','xp',5,5,v=>v/5,TO2),shop=bgShop(BGX,'bgxo','xp',8,'แต้ม XO',css=>wrap.style.background=css,ex.update);
+  cs.forEach(c=>{c.style.background='#0009';c.style.color='#fff'});
+  const WN=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]],win=p=>WN.some(l=>l.every(i=>a[i]===p));
+  const score=p=>{const o=p==='X'?'O':'X';if(win(o))return -1;if(a.every(Boolean))return 0;const k=a.join(',')+p;if(k in memo)return memo[k];let top=-2;for(let i=0;i<9;i++)if(!a[i]){a[i]=p;top=Math.max(top,-score(o));a[i]=''}return memo[k]=top};
+  const put=(i,p)=>a[i]=cs[i].textContent=p;
+  const bot=()=>{const m=[];let top=-2;for(let i=0;i<9;i++)if(!a[i]){a[i]='O';const v=-score('X');a[i]='';if(v>top){top=v;m.length=0}if(v===top)m.push(i)}put(m[rnd(m.length)],'O')};
+  const end=()=>{const x=win('X'),o=win('O');over=x||o||a.every(Boolean);if(!over)return false;const p=x?10:o?0:5;if(p)gain('xp',p);ex.update();info.textContent=`${x?'คุณชนะ':o?'บอทชนะ':'เสมอ'} +${p} แต้ม · กด “เริ่มใหม่” เพื่อเล่นรอบต่อไป`;return true};
+  const botFirst=val('xoRound')%2===1;gain('xoRound',1);info.textContent=`คุณเป็น X · ${botFirst?'รอบนี้บอทเริ่มก่อน':'รอบนี้คุณเริ่มก่อน'}`;
+  cs.forEach((c,i)=>c.onclick=()=>{if(over||a[i])return;put(i,'X');if(!end()){bot();end()}});
+  box.append(wrap,ex,shop);if(botFirst)bot()}];
+
+const memEx=exch('แต้มสะสม','pts',100,20,v=>60+(v-100)/2,TO2),plus=el('div',null,'mut'),oldSubmit=$('mform').onsubmit,oldShow=show;
+$('mem').append(plus,el('div','ตอบถูกได้แต้มเท่าเลขด่าน (3 หลัก = ด่าน 1, 4 หลัก = ด่าน 2 …)','mut'),memEx);
+$('mform').onsubmit=e=>{const ok=$('mans').value.trim()===num,st=len-2;oldSubmit(e);if(ok){gain('pts',st);plus.textContent=`ด่าน ${st} ผ่าน +${st} แต้ม`;memEx.update()}};
+show=v=>{oldShow(v);if(v==='mem'&&me){plus.textContent='';memEx.update()}};
 function start(){stop();const [name,run]=games[cur];const head=el('div',null,'row between'),back=el('button','← กลับ','alt'),again=el('button','เริ่มใหม่'),info=el('div',null,'mut'),box=el('div',null,'col');
   back.onclick=()=>show('menu');again.onclick=start;head.append(back,el('h2',name),again);info.style.textAlign='center';page.replaceChildren(head,info,box);run(info,box)}
 for(const [id,[name]] of Object.entries(games)){const [ico,color,sub]={snake:['🐍','#7be3a1','กินให้ยาวที่สุด'],g2048:['2048','#ffd166','ปัดรวมตัวเลข'],xo:['XO','#8fb8ff','แข่งกับคอมพิวเตอร์'],mole:['🐹','#ff9ecb','แตะให้ทันใน 30 วิ']}[id];
@@ -1124,6 +1223,8 @@ shops=()=>{const box=$('gshop'),old=box.querySelector('.ginv'),y=old?old.scrollT
   const cv=document.querySelector('canvas[aria-label="ตัวอย่างปืนที่ใช้อยู่"]'),g=W.find(q=>q.id===d.gun);if(cv)cv.dataset.t=g?RK[g.rarity]:0};
 })();
 </script>
-
-
-
+<script>
+(()=>{const base=shops;shops=()=>{base();for(const id of ['gshop','bshop']){const box=$(id),inv=box.querySelector('.ginv,.inv');if(!inv)continue;
+  inv.querySelectorAll('button').forEach(b=>{if(b.style.borderTopWidth==='4px')b.append('ใช้อยู่')});
+  if(!box.querySelector('.howto')){const p=document.createElement('div');p.className='mut howto';p.textContent='เปลี่ยนสกิน: แตะรูปที่ปลดล็อกแล้ว อันที่มีคำว่า “ใช้อยู่” คืออันที่ใช้';inv.before(p)}}};if(me)shops()})();
+</script>

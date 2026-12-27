@@ -855,11 +855,11 @@ function render(msg=''){
     const coins=el('input');coins.type='number';coins.min=1;coins.value=100;coins.setAttribute('aria-label','จำนวนเหรียญ');
     const change=sign=>()=>{const n=Math.abs(Math.trunc(+coins.value));if(!n)return;const k=wallet.value;d[k]=Math.max(0,d[k]+sign*n);done((sign>0?'เพิ่ม ':'ลด ')+n+' เหรียญแล้ว')};
     const give=el('select');give.setAttribute('aria-label','เลือกปืนที่จะให้');
-    guns.forEach((g,i)=>{const have=d.guns.includes(g.id),o=el('option',`#${guns.length-i} ${g.n}${have?' ✓':''}`);o.value=g.id;o.disabled=have;give.append(o)});
-    give.selectedIndex=[...give.options].findIndex(o=>!o.disabled);
+    guns.forEach((g,i)=>{const have=d.guns.includes(g.id),o=el('option',`#${guns.length-i} ${g.n}${have?' ✓':''}`);o.value=g.id;give.append(o)});
+    give.selectedIndex=Math.max(0,[...give.options].findIndex(o=>!o.text.endsWith('✓')));
     const board=el('select');board.setAttribute('aria-label','เลือกกระดานที่จะให้');
-    boardOrder().forEach((id,i)=>{const have=d.boards.includes(id),o=el('option',`${BOARDS[id].n}${have?' ✓':''}`);o.value=id;o.disabled=have;board.append(o)});
-    board.selectedIndex=[...board.options].findIndex(o=>!o.disabled);
+    boardOrder().forEach((id,i)=>{const have=d.boards.includes(id),o=el('option',`${BOARDS[id].n}${have?' ✓':''}`);o.value=id;board.append(o)});
+    board.selectedIndex=Math.max(0,[...board.options].findIndex(o=>!o.text.endsWith('✓')));
     const pass=el('input');pass.type='text';pass.autocomplete='off';pass.placeholder='รหัสใหม่ (อย่างน้อย 6 ตัว)';pass.setAttribute('aria-label','รหัสผ่านใหม่');
     const warn=el('div',null,'bad');warn.setAttribute('role','alert');
     const manage=sec('⚙️ จัดการบัญชี',btn('รีเซ็ตเพดานรับเหรียญวันนี้',()=>{delete d.daily;done('รีเซ็ตเพดานแล้ว')}));
@@ -868,10 +868,13 @@ function render(msg=''){
         if(error){warn.textContent='เปลี่ยนไม่สำเร็จ: '+error.message;return}}
       else{const salt=String(Math.random()).slice(2),h=await hash(salt+p);u.salt=salt;u.hash=h;save()}
       render('เปลี่ยนรหัสผ่านแล้ว ('+u.name+')')};
+    const sellBtn=(kind,sel,own)=>sb?[btn('ให้แบบขายได้',async()=>{const id=+sel.value;if(!id)return;
+      const {error}=await sb.rpc('admin_give_sellable',{p_uid:key,p_kind:kind,p_item:id});if(error)return fail(error);
+      if(kind==='gun')migrate(d);if(!d[own].includes(id))d[own].push(id);if(key===self)save();render('ให้แบบขายได้แล้ว ('+u.name+')')})]:[];
     body.append(
       sec('💰 ปรับเหรียญ',two(wallet,coins),two(btn('+ เพิ่ม',change(1),''),btn('− ลด',change(-1)))),
-      sec('🔫 ให้ปืน',give,btn('ให้ปืนกระบอกนี้',()=>{const id=+give.value;if(!id||!GUNS[id])return;migrate(d);if(!d.guns.includes(id))d.guns.push(id);done('ให้ '+GUNS[id].n+' แล้ว')},'')),
-      sec('♟️ ให้กระดาน',board,btn('ให้กระดานนี้',()=>{const id=+board.value;if(!id||!BOARDS[id])return;if(!d.boards.includes(id))d.boards.push(id);done('ให้กระดาน '+BOARDS[id].n+' แล้ว')},'')),
+      sec('🔫 ให้ปืน',give,btn('ให้แบบ LIMITED (ขายไม่ได้)',()=>{const id=+give.value;if(!id||!GUNS[id])return;migrate(d);if(!d.guns.includes(id))d.guns.push(id);done('ให้ '+GUNS[id].n+' แล้ว')},''),...sellBtn('gun',give,'guns')),
+      sec('♟️ ให้กระดาน',board,btn('ให้แบบ LIMITED (ขายไม่ได้)',()=>{const id=+board.value;if(!id||!BOARDS[id])return;if(!d.boards.includes(id))d.boards.push(id);done('ให้กระดาน '+BOARDS[id].n+' แล้ว')},''),...sellBtn('board',board,'boards')),
       sec('🔑 เปลี่ยนรหัสผ่าน',pass,warn,btn('บันทึกรหัสใหม่',setPass,'')),
       manage);
     const pi=sb&&info&&info.players[key];
